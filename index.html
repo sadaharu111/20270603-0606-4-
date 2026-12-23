@@ -1275,6 +1275,63 @@
       to { transform: translateY(0); opacity: 1; }
     }
 
+    /* 手機版專屬右下角拇指懸浮更新鈕 (FAB) */
+    .mobile-sync-fab {
+      display: none;
+      position: fixed;
+      right: 16px;
+      bottom: calc(18px + env(safe-area-inset-bottom));
+      z-index: 650;
+      min-height: 48px;
+      padding: 0 18px;
+      border-radius: 9999px;
+      background: linear-gradient(135deg, var(--seto-500), var(--seto-600));
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      box-shadow: 0 8px 22px rgba(43, 122, 120, 0.38), 0 2px 6px rgba(15, 23, 42, 0.16);
+      border: 2px solid rgba(255, 255, 255, 0.85);
+      transition: transform 0.15s ease, background 0.2s ease, opacity 0.2s ease;
+    }
+    .mobile-sync-fab:active:not(:disabled) {
+      transform: scale(0.95);
+    }
+    .mobile-sync-fab.synced-flash {
+      background: linear-gradient(135deg, #10b981, #059669);
+    }
+    .mobile-sync-fab.syncing .sync-icon-spin {
+      animation: spin 0.75s linear infinite;
+    }
+    .fab-badge {
+      position: absolute;
+      top: -5px;
+      right: -3px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 9999px;
+      background: var(--danger);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #fff;
+      box-shadow: 0 2px 6px rgba(225, 29, 72, 0.45);
+    }
+    .sync-icon-spin {
+      display: inline-block;
+      line-height: 1;
+    }
+    .sync-pill.syncing .sync-icon-spin,
+    #headerRefreshBtn.syncing .sync-icon-spin {
+      animation: spin 0.75s linear infinite;
+    }
+
     /* Responsive */
     @media (max-width: 960px) {
       .view-itinerary { flex-direction: column; }
@@ -1291,6 +1348,8 @@
       .mobile-switcher { display: flex; }
       .mobile-subtoggle { display: flex; }
       .hide-mobile { display: none !important; }
+      .mobile-sync-fab { display: inline-flex; }
+      .toast-container { bottom: calc(76px + env(safe-area-inset-bottom)); right: 12px; }
       .view-map { flex-direction: column; }
       .sidebar {
         width: 100%;
@@ -1300,7 +1359,7 @@
       .sidebar.mobile-hidden { display: none; }
       .map-panel.mobile-hidden { display: none; }
       .form-row, .form-row-3 { grid-template-columns: 1fr; }
-      .map-legend { max-width: calc(100% - 24px); bottom: 26px; }
+      .map-legend { max-width: calc(100% - 120px); bottom: 26px; }
     }
   </style>
 </head>
@@ -1324,16 +1383,19 @@
         </nav>
 
         <div class="header-actions">
-          <button id="syncStatusPill" class="sync-pill hide-mobile" onclick="smartSync(false)" title="點擊立即同步">
+          <button id="syncStatusPill" class="sync-pill hide-mobile" onclick="runSmartSync(false)" title="點擊立即安全同步（絕不清空本機資料）">
             <span class="sync-dot"></span>
             <span id="syncStatusText">預設資料</span>
-            <span>↻</span>
+            <span class="sync-icon-spin">↻</span>
+          </button>
+          <button id="headerRefreshBtn" class="btn btn-seto" onclick="runSmartSync(false)" title="立即更新試算表資料">
+            <span class="sync-icon-spin">↻</span><span class="hide-mobile">更新</span>
           </button>
           <button class="btn btn-ghost" onclick="openCategoryModal()" title="管理分類與圖片">
             <span>⚙</span><span class="hide-mobile">分類</span>
           </button>
-          <button class="btn btn-seto" onclick="openSyncModal()" title="設定雙向同步與 CSV">
-            <span>☁️</span><span class="hide-mobile">試算表同步</span>
+          <button class="btn btn-ghost" onclick="openSyncModal()" title="設定雙向同步與 CSV">
+            <span>☁️</span><span class="hide-mobile">設定</span>
           </button>
           <button class="btn btn-primary" onclick="openPlaceModal()">
             <span>＋</span><span class="hide-mobile">新增景點</span>
@@ -1841,17 +1903,19 @@
 
   <div id="toastContainer" class="toast-container"></div>
 
+  <!-- 手機版專屬右下角拇指懸浮更新鈕 (FAB) -->
+  <button id="mobileSyncFab" class="mobile-sync-fab" onclick="runSmartSync(false)" aria-label="立即更新試算表資料">
+    <span class="sync-icon-spin">↻</span>
+    <span id="mobileSyncFabText">更新</span>
+    <span id="mobileSyncFabBadge" class="fab-badge hidden">0</span>
+  </button>
+
   <script>
-    // =========================================================================
-    // ★ [快速設定區] 部署到 GitHub Pages 前可在此預填（選填）
-    //
-    //   ⚠️ 安全提醒：
-    //      切勿將「通關密碼」寫死在公開 GitHub 的 HTML 檔案裡！
-    //      請在網站右上角「試算表同步 → 雙向同步 Web App」中輸入密碼，
-    //      密碼只會儲存在你各台裝置瀏覽器的 localStorage，絕不會上傳到 GitHub。
-    // =========================================================================
-    const DEFAULT_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1WJ4yUXJ9edLXD0Hbd0EOYbyfYvaQMxXNDFIpb_qfaNI/export?format=csv";   // 選填：Google 試算表「發布到網路」的 output=csv 網址
-    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwjXQ84SFdUVMOmyScynxOku_O5xBnOdUhVc90aORBEQQMUZnDhfzKUGSGbdlMM4sHjcQ/exec"; // 選填：Google Apps Script 部署的 Web App /exec 網址
+    // ===== 在這裡填入你的連結，電腦與手機打開就會自動同步 =====
+    const DEFAULT_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1WJ4yUXJ9edLXD0Hbd0EOYbyfYvaQMxXNDFIpb_qfaNI/export?format=csv";     // Google 試算表「檔案→共用→發布到網路」CSV 連結（結尾含 output=csv）
+    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwjXQ84SFdUVMOmyScynxOku_O5xBnOdUhVc90aORBEQQMUZnDhfzKUGSGbdlMM4sHjcQ/exec";   // Google Apps Script Web App 正式網址（結尾為 /exec）
+    const DEFAULT_APPS_SCRIPT_TOKEN = ""; // 若 travel.gs 有設 SYNC_TOKEN 請填入，沒設請留空
+    // =======================================================
     const DEFAULT_BRAND_LOGO = "./slowpoke.jpg";
 
     const STORAGE_KEYS = {
@@ -2018,12 +2082,13 @@
 
       const savedWebApp = (localStorage.getItem(STORAGE_KEYS.webAppUrl) || '').trim();
       state.webAppUrl = savedWebApp || (DEFAULT_APPS_SCRIPT_URL || '').trim();
-      state.webAppToken = localStorage.getItem(STORAGE_KEYS.webAppToken) || '';
+      const savedToken = localStorage.getItem(STORAGE_KEYS.webAppToken);
+      state.webAppToken = (savedToken !== null && savedToken !== '') ? savedToken : (DEFAULT_APPS_SCRIPT_TOKEN || '');
       state.autoWrite = localStorage.getItem(STORAGE_KEYS.autoWrite) !== '0';
       state.preferWebAppRead = localStorage.getItem(STORAGE_KEYS.preferWebAppRead) !== '0';
 
       if (state.webAppUrl || state.sheetUrl) {
-        await smartSync(true);
+        await runSmartSync(true);
       } else {
         updateSyncPill('default');
       }
@@ -2254,6 +2319,11 @@
     function updatePendingBanner() {
       const pending = getPendingPlaces();
       document.getElementById('pendingCountNum').textContent = pending.length;
+      const fabBadge = document.getElementById('mobileSyncFabBadge');
+      if (fabBadge) {
+        fabBadge.textContent = pending.length;
+        fabBadge.classList.toggle('hidden', pending.length === 0);
+      }
       const banner = document.getElementById('pendingBanner');
       const text = document.getElementById('pendingBannerText');
       const pushBtn = document.getElementById('pendingPushBtn');
@@ -2384,215 +2454,408 @@
       }
 
       const btn = document.getElementById('resolveCoordBtn');
-      const origHtml = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '<span class="spinner"></span> 解析中';
-      setUrlParseHint('⏳ 正在透過 Google Apps Script 展開短網址並抓取座標...', 'info');
+      const origText = btn ? btn.textContent : '解析座標';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner"></span> 解析中';
+      }
+      setUrlParseHint('⏳ 正在透過 Apps Script 展開連結／查詢座標...', 'info');
 
       try {
         const res = await callWebAppPost({
           action: 'resolve',
           token: state.webAppToken,
           url: rawUrl,
+          query: rawName,
           name: rawName
         });
-        if (!res.ok) throw new Error(res.error || '後端回傳失敗');
-
-        if (isValidCoord(Number(res.lat), Number(res.lng))) {
-          const lat = Number(res.lat), lng = Number(res.lng);
-          document.getElementById('fLat').value = lat.toFixed(6);
-          document.getElementById('fLng').value = lng.toFixed(6);
-          if (res.finalUrl) urlInput.value = res.finalUrl;
-          if (!rawName && res.detectedName) nameInput.value = res.detectedName;
-          setUrlParseHint(`✓ 已解析（${res.source || 'Apps Script'}）：${lat.toFixed(6)}, ${lng.toFixed(6)}`, 'ok');
-          showToast(`座標解析成功（${res.source || 'Web App'}）`);
-        } else {
-          setUrlParseHint('⚠️ 伺服器未能從此連結／名稱找到座標，請改用「在地圖上點選」或貼純數字座標。', 'warn');
+        if (!res || !res.ok) {
+          throw new Error((res && res.error) || '無法從連結或名稱取得座標');
         }
+        const lat = Number(res.lat);
+        const lng = Number(res.lng);
+        if (!isValidCoord(lat, lng)) {
+          throw new Error('回傳的座標無效');
+        }
+        document.getElementById('fLat').value = lat.toFixed(6);
+        document.getElementById('fLng').value = lng.toFixed(6);
+        if (res.finalUrl && sanitizeHttpUrl(res.finalUrl)) {
+          urlInput.value = sanitizeHttpUrl(res.finalUrl);
+        }
+        if (!rawName && res.name) {
+          nameInput.value = String(res.name).trim();
+        }
+        setUrlParseHint(`✓ ${res.source || '伺服器解析成功'}：${lat.toFixed(6)}, ${lng.toFixed(6)}`, 'ok');
+        showToast(`已成功解析座標：${lat.toFixed(6)}, ${lng.toFixed(6)}`);
       } catch (err) {
         setUrlParseHint(`❌ 解析失敗：${err.message}`, 'err');
-        showToast(`解析失敗：${err.message}`, 'error');
+        showToast(`解析座標失敗：${err.message}`, 'error');
       } finally {
-        btn.disabled = false;
-        btn.innerHTML = origHtml;
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
       }
     }
 
-    // ==================== PLAN B: APPS SCRIPT WEB APP POST (text/plain avoids CORS preflight!) ====================
+    // ==================== PLAN B: APPS SCRIPT WEB APP HELPERS ====================
     function isValidWebAppUrl(url) {
-      return /^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec(?:\?.*)?$/i.test(String(url || '').trim());
+      const s = String(url || '').trim();
+      if (!s || /\/dev(?:[?#]|$)/i.test(s)) return false;
+      return /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+\/|macros\/)s\/[a-zA-Z0-9_-]+\/exec(?:[?#]|$)/i.test(s);
     }
 
     async function callWebAppPost(payload) {
       if (!isValidWebAppUrl(state.webAppUrl)) {
-        throw new Error('Web App 網址格式不正確（必須是結尾為 /exec 的 deployed 網址）');
+        throw new Error('尚未設定有效的 Apps Script Web App /exec 網址');
       }
       const res = await fetch(state.webAppUrl.trim(), {
         method: 'POST',
         redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' }, // 避開 OPTIONS CORS Preflight
-        body: JSON.stringify(payload)
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload || {})
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}（請確認部署權限為「任何人 / Anyone」）`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
-      let data;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        if (text.trimStart().toLowerCase().startsWith('<!doctype html') || text.toLowerCase().includes('<html')) {
-          throw new Error('回傳了 HTML 頁面而非 JSON（請確認 Web App 部署對象已設為「所有人」，且網址結尾為 /exec）');
-        }
-        throw new Error('回傳內容不是合法 JSON');
+      const head = text.trimStart().toLowerCase();
+      if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+        throw new Error('回傳了 HTML 頁面而非 JSON（請確認部署權限設為「任何人」）');
       }
-      return data;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error('回傳內容不是合法 JSON，請確認 Web App 已重新部署新版本');
+      }
     }
 
-    // ==================== PLAN A: MERGE SYNC ALGORITHM (NEVER OVERWRITE LOCAL!) ====================
-    function normalizeMatchKey(name) {
-      return String(name || '').toLowerCase().replace(/\s+/g, '').replace(/[()（）【】[\]「」『』]/g, '');
+    function normalizeMatchKey(str) {
+      return String(str || '')
+        .toLowerCase()
+        .replace(/[\s　\-_・,，.。()（）【】「」『』/]/g, '')
+        .trim();
     }
 
     function getTombstoneKeys(p) {
+      if (!p) return [];
       const keys = [];
-      if (p.id) keys.push(`id:${p.id}`);
-      const nk = normalizeMatchKey(p.name);
-      if (nk) keys.push(`name:${nk}`);
+      if (p.id) keys.push(`id:${String(p.id).trim()}`);
+      const nameKey = normalizeMatchKey(p.name);
+      if (nameKey) keys.push(`name:${nameKey}`);
+      const safeUrl = sanitizeHttpUrl(p.url);
+      if (safeUrl) keys.push(`url:${safeUrl}`);
       return keys;
     }
 
-    function isTombstoned(p) {
+    function isSpotTombstoned(p) {
       if (!state.localDeletedIds.length) return false;
-      const set = new Set(state.localDeletedIds);
-      return getTombstoneKeys(p).some(k => set.has(k));
+      const keys = getTombstoneKeys(p);
+      return keys.some(k => state.localDeletedIds.includes(k));
     }
 
-    function findMatchingPlaceIndex(list, incoming) {
-      // 優先順序: id -> (url + name) -> normalized name
-      if (incoming.id) {
-        const byId = list.findIndex(x => x.id && x.id === incoming.id);
-        if (byId !== -1) return byId;
-      }
-      const inUrl = String(incoming.url || '').trim();
-      const inName = normalizeMatchKey(incoming.name);
-      if (inUrl && inName) {
-        const byUrlName = list.findIndex(x => String(x.url || '').trim() === inUrl && normalizeMatchKey(x.name) === inName);
-        if (byUrlName !== -1) return byUrlName;
-      }
-      if (inName) {
-        return list.findIndex(x => normalizeMatchKey(x.name) === inName);
-      }
-      return -1;
+    function findMatchingSpot(target, list) {
+      const targetId = String(target.id || '').trim();
+      const targetNameKey = normalizeMatchKey(target.name);
+      const targetUrl = sanitizeHttpUrl(target.url);
+
+      return list.find(item => {
+        if (targetId && item.id && String(item.id).trim() === targetId) return true;
+        if (targetUrl && sanitizeHttpUrl(item.url) === targetUrl) return true;
+        if (targetNameKey && normalizeMatchKey(item.name) === targetNameKey) return true;
+        return false;
+      }) || null;
     }
 
-    function mergeCloudPlaces(cloudPlaces) {
+    function mergeCloudPlaces(cloudPlaces, options = {}) {
+      const keepUnmatched = Boolean(options.keepUnmatched);
       const now = Date.now();
-      const preservedLocal = [];
-      const localMapById = new Map();
 
-      state.places.forEach(p => {
-        if (['local', 'modified', 'pending'].includes(p.syncStatus)) {
-          preservedLocal.push(p);
-        } else if (p.syncStatus === 'synced' && p.syncedRecentlyAt && (now - p.syncedRecentlyAt) < RECENT_WRITE_PROTECT_MS) {
-          // 保護窗口內防止舊 CSV 快取把剛寫入的景點沖掉
-          localMapById.set(p.id, p);
-        }
+      // 1. 過濾本機墓碑（刪除過的雲端景點不會復活）
+      const activeCloud = (cloudPlaces || []).filter(p => !isSpotTombstoned(p));
+
+      // 2. 保護尚未同步或剛寫入 10 分鐘內的本機景點（避免舊 CSV 快取誤蓋）
+      const protectedLocal = state.places.filter(p => {
+        if (['local', 'modified', 'pending'].includes(p.syncStatus)) return true;
+        if (p.syncedRecentlyAt && (now - p.syncedRecentlyAt) < RECENT_WRITE_PROTECT_MS) return true;
+        return false;
       });
 
       const merged = [];
-      const usedProtectedIds = new Set();
+      const usedLocalIds = new Set();
+      let keptLocal = 0;
 
-      cloudPlaces.forEach((cp, idx) => {
-        if (isTombstoned(cp)) return;
-        const normalizedCloud = {
-          ...cp,
-          order: Number(cp.order) || (idx + 1),
-          syncStatus: 'synced'
-        };
-
-        // 如果本機有同一筆且正處於「local / modified / pending」，保留本機版本不被覆蓋
-        const localConflictIdx = findMatchingPlaceIndex(preservedLocal, normalizedCloud);
-        if (localConflictIdx !== -1) {
-          const kept = preservedLocal[localConflictIdx];
-          if (!kept.id && normalizedCloud.id) kept.id = normalizedCloud.id;
+      // 3. 合併雲端資料
+      activeCloud.forEach((cloudItem) => {
+        const matchedProtected = findMatchingSpot(cloudItem, protectedLocal);
+        if (matchedProtected && !usedLocalIds.has(matchedProtected.id)) {
+          merged.push(matchedProtected);
+          usedLocalIds.add(matchedProtected.id);
+          keptLocal++;
           return;
         }
 
-        // 如果剛寫入過，保留保護標記
-        const protectedLocal = localMapById.get(normalizedCloud.id);
-        if (protectedLocal) usedProtectedIds.add(protectedLocal.id);
+        const matchedExisting = findMatchingSpot(cloudItem, state.places);
+        if (matchedExisting && !usedLocalIds.has(matchedExisting.id)) {
+          usedLocalIds.add(matchedExisting.id);
+          merged.push({
+            ...matchedExisting,
+            ...cloudItem,
+            id: cloudItem.id || matchedExisting.id,
+            lat: isValidCoord(cloudItem.lat, cloudItem.lng) ? cloudItem.lat : matchedExisting.lat,
+            lng: isValidCoord(cloudItem.lat, cloudItem.lng) ? cloudItem.lng : matchedExisting.lng,
+            time: cloudItem.time || matchedExisting.time || '',
+            duration: cloudItem.duration || matchedExisting.duration || '',
+            transport: cloudItem.transport || matchedExisting.transport || '',
+            note: cloudItem.note || matchedExisting.note || '',
+            url: cloudItem.url || matchedExisting.url || '',
+            syncStatus: cloudItem.syncStatus || 'synced'
+          });
+          return;
+        }
 
-        merged.push(normalizedCloud);
+        merged.push({
+          ...cloudItem,
+          syncStatus: cloudItem.syncStatus || 'synced'
+        });
       });
 
-      // 加回剛寫入但尚未出現在舊快取 CSV 的景點
-      localMapById.forEach((p, id) => {
-        if (!usedProtectedIds.has(id) && !isTombstoned(p)) {
-          merged.push(p);
+      // 4. 保留尚未出現在雲端的本機新增／修改／剛寫入項目
+      protectedLocal.forEach((localItem) => {
+        if (!usedLocalIds.has(localItem.id)) {
+          merged.unshift(localItem);
+          usedLocalIds.add(localItem.id);
+          keptLocal++;
         }
       });
 
-      // 加回所有尚未同步的本機新增 / 修改 / 待重試景點
-      preservedLocal.forEach(p => {
-        if (findMatchingPlaceIndex(merged, p) === -1) merged.push(p);
-      });
+      // 5. 若為本機匯入 CSV 模式，保留既有未撞名的景點
+      if (keepUnmatched) {
+        state.places.forEach((existingItem) => {
+          if (!usedLocalIds.has(existingItem.id)) {
+            merged.push(existingItem);
+            usedLocalIds.add(existingItem.id);
+          }
+        });
+      }
 
+      // 6. 自動補齊不存在的動態分類
       const addedCats = syncMissingCategoriesFromPlaces(merged);
+
       state.places = merged;
       saveLocalPlaces();
-      return { total: merged.length, keptLocal: preservedLocal.length, addedCats };
+      return { keptLocal, addedCats, total: merged.length };
     }
 
-    async function smartSync(silent = false) {
-      let webAppErr = null;
+    let isSyncing = false;
+    let lastSyncTimeStr = '';
 
-      // 1. 優先透過 Web App 即時讀取（零快取延遲）
-      if (isValidWebAppUrl(state.webAppUrl) && state.preferWebAppRead) {
+    function formatNowHHMM() {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    function setSyncLoadingUI(loading) {
+      isSyncing = loading;
+      const pill = document.getElementById('syncStatusPill');
+      const hBtn = document.getElementById('headerRefreshBtn');
+      const fab = document.getElementById('mobileSyncFab');
+      const fabText = document.getElementById('mobileSyncFabText');
+
+      [pill, hBtn, fab].forEach(el => {
+        if (!el) return;
+        el.disabled = loading;
+        el.classList.toggle('syncing', loading);
+      });
+      if (fabText) fabText.textContent = loading ? '更新中' : '更新';
+      if (pill && lastSyncTimeStr && !loading) {
+        pill.title = `上次同步 ${lastSyncTimeStr} · 點擊立即安全更新`;
+      }
+    }
+
+    function flashFabSuccess() {
+      const fab = document.getElementById('mobileSyncFab');
+      const fabText = document.getElementById('mobileSyncFabText');
+      if (!fab || !fabText) return;
+      fab.classList.add('synced-flash');
+      fabText.textContent = '✓ 已更新';
+      setTimeout(() => {
+        fab.classList.remove('synced-flash');
+        if (!isSyncing) fabText.textContent = '更新';
+      }, 1800);
+    }
+
+    function extractArrayFromWebAppResponse(data) {
+      if (Array.isArray(data)) return data;
+      if (!data || typeof data !== 'object') return null;
+      const candidates = [data.items, data.spots, data.data, data.rows, data.records, data.list];
+      for (const c of candidates) {
+        if (Array.isArray(c)) return c;
+      }
+      return null;
+    }
+
+    async function callWebAppGetList() {
+      const base = state.webAppUrl.trim();
+      const sep = base.includes('?') ? '&' : '?';
+      const url = `${base}${sep}action=list&t=${Date.now()}`;
+      const res = await fetch(url, { method: 'GET', redirect: 'follow', cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (text.trimStart().toLowerCase().startsWith('<!doctype html') || text.toLowerCase().includes('<html')) {
+        throw new Error('回傳了 HTML 頁面而非 JSON（請確認部署權限為「任何人」）');
+      }
+      return JSON.parse(text);
+    }
+
+    async function pullFromAppsScript() {
+      if (!isValidWebAppUrl(state.webAppUrl)) return { ok: false, reason: '未設定有效的 Web App /exec 網址' };
+
+      let data = null;
+      let errMsg = '';
+
+      // 優先使用 GET ?action=list&t=時間戳（未設 token 時最快）；失敗或有 token 時改用 POST text/plain
+      if (!state.webAppToken) {
         try {
-          const data = await callWebAppPost({ action: 'list', token: state.webAppToken });
-          if (!data.ok) throw new Error(data.error || '讀取失敗');
-          const cloudSpots = Array.isArray(data.spots) ? data.spots.map(normalizeSpotObject) : [];
-          const stats = mergeCloudPlaces(cloudSpots);
-          const msg = `✅ Web App 即時同步完成：雲端 ${cloudSpots.length} 筆，保留本機未同步 ${stats.keptLocal} 筆${stats.addedCats ? `，新增 ${stats.addedCats} 分類` : ''}。`;
-          setDiag('webAppDiagBox', msg, 'ok');
-          updateSyncPill(getPendingPlaces().length ? 'pending' : 'synced');
-          renderAllUI();
-          if (!silent) showToast(msg);
-          return true;
+          data = await callWebAppGetList();
         } catch (err) {
-          webAppErr = err.message;
-          setDiag('webAppDiagBox', `⚠️ Web App 即時讀取失敗（${err.message}），將嘗試退回 CSV 備援讀取...`, 'warn');
+          errMsg = err.message;
         }
       }
 
-      // 2. 備援：讀取 Google 試算表發布的 CSV
-      if (state.sheetUrl) {
-        const ok = await fetchSheetCSV(state.sheetUrl, silent);
-        if (ok) return true;
+      if (!data || extractArrayFromWebAppResponse(data) === null) {
+        try {
+          data = await callWebAppPost({ action: 'list', token: state.webAppToken });
+        } catch (err) {
+          return { ok: false, reason: err.message || errMsg || 'Web App 連線失敗' };
+        }
       }
 
-      if (webAppErr && !silent) {
-        updateSyncPill('error');
-        showToast(`同步失敗：${webAppErr}`, 'error');
+      if (data && data.ok === false) {
+        return { ok: false, reason: data.error || 'Web App 回傳失敗' };
       }
-      return false;
+
+      const rawArr = extractArrayFromWebAppResponse(data);
+      if (rawArr === null) {
+        return { ok: false, reason: 'Web App 未回傳景點陣列（例如 doGet 只回 message，缺少 items）' };
+      }
+
+      const normalized = rawArr
+        .map((r, i) => normalizeSpotObject(r, i))
+        .filter(p => p.name && p.name.trim() !== '');
+
+      // 核心安全防呆：若回傳 0 筆有效景點，絕不清空現有資料！
+      if (normalized.length === 0) {
+        return { ok: false, reason: 'Web App 回傳 0 筆有效景點（可能讀到空白的第一個工作表）' };
+      }
+
+      return { ok: true, spots: normalized };
     }
 
+    async function runSmartSync(silent = false) {
+      if (isSyncing) return false;
+
+      const hasWebApp = isValidWebAppUrl(state.webAppUrl);
+      const hasCsv = !!state.sheetUrl;
+
+      if (!hasWebApp && !hasCsv) {
+        if (!silent) {
+          showToast('請先設定 Google 試算表 CSV 或 Apps Script Web App 網址', 'warn');
+          openSyncModal();
+        }
+        return false;
+      }
+
+      setSyncLoadingUI(true);
+      try {
+        // 1. 若有「待同步 / 待重試」的本機異動且已設定 Web App，先嘗試逐筆推送
+        const pending = getPendingPlaces();
+        if (hasWebApp && pending.length > 0) {
+          let pushed = 0;
+          for (const p of pending) {
+            const ok = await pushSpotToWebApp(p, {}, true);
+            if (ok) pushed++;
+          }
+          if (pushed > 0 && !silent) showToast(`已先推送 ${pushed} 筆本機異動至試算表`);
+        }
+
+        // 2. 嘗試從 Web App 安全拉取並合併（嚴格防呆，絕不清空）
+        let webAppErr = null;
+        if (hasWebApp && state.preferWebAppRead) {
+          const pullRes = await pullFromAppsScript();
+          if (pullRes.ok) {
+            const stats = mergeCloudPlaces(pullRes.spots);
+            lastSyncTimeStr = formatNowHHMM();
+            const msg = `同步完成（${lastSyncTimeStr}）：雲端 ${pullRes.spots.length} 筆，保留本機 ${stats.keptLocal} 筆${stats.addedCats ? `，新增 ${stats.addedCats} 分類` : ''}`;
+            setDiag('webAppDiagBox', `✅ ${msg}`, 'ok');
+            updateSyncPill(getPendingPlaces().length ? 'pending' : 'synced');
+            renderAllUI();
+            flashFabSuccess();
+            if (!silent) showToast(msg);
+            return true;
+          } else {
+            webAppErr = pullRes.reason;
+            setDiag('webAppDiagBox', `⚠️ ${webAppErr}；已保留現有資料，並將嘗試退回 CSV 合併更新。`, 'warn');
+          }
+        }
+
+        // 3. 若 Web App 無法取得有效陣列，自動退回「唯讀 CSV 安全合併同步」
+        if (hasCsv) {
+          const ok = await fetchSheetCSV(state.sheetUrl, true);
+          if (ok) {
+            lastSyncTimeStr = formatNowHHMM();
+            updateSyncPill(getPendingPlaces().length ? 'pending' : 'synced');
+            flashFabSuccess();
+            if (!silent) {
+              if (webAppErr) {
+                showToast(`Web App 異常（已保留本機資料），已改用 CSV 合併更新！`, 'warn');
+              } else {
+                showToast(`CSV 合併更新完成（${lastSyncTimeStr}）`);
+              }
+            }
+            return true;
+          }
+        }
+
+        // 4. 兩者皆失敗：保留原資料不動，明確提示
+        if (webAppErr) {
+          updateSyncPill('error');
+          if (!silent) showToast(`已保留本機資料。同步失敗：${webAppErr}`, 'error');
+        }
+        return false;
+      } finally {
+        setSyncLoadingUI(false);
+      }
+    }
+
+    // 向下相容舊呼叫名稱
+    const smartSync = runSmartSync;
+
     function normalizeSpotObject(raw, i = 0) {
-      const lat = raw.lat !== '' && raw.lat !== null && raw.lat !== undefined ? Number(raw.lat) : NaN;
-      const lng = raw.lng !== '' && raw.lng !== null && raw.lng !== undefined ? Number(raw.lng) : NaN;
+      // 彈性中英文欄位別名解析
+      const pick = (...keys) => {
+        for (const k of keys) {
+          if (raw && raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== '') return raw[k];
+        }
+        return '';
+      };
+      const latRaw = pick('lat', 'latitude', '緯度');
+      const lngRaw = pick('lng', 'lon', 'long', 'longitude', '經度');
+      const lat = latRaw !== '' ? Number(latRaw) : NaN;
+      const lng = lngRaw !== '' ? Number(lngRaw) : NaN;
+      const name = String(pick('name', 'title', '名稱', '景點', '景點名稱', '地點')).trim();
+      const rawUrl = String(pick('url', 'mapUrl', 'link', '連結', '地圖連結', 'google maps')).trim();
       return {
-        id: String(raw.id || `cloud_${i}_${Date.now()}`).trim(),
-        name: String(raw.name || '').trim(),
-        category: String(raw.category || state.categories[0]?.name || '散步拍照').trim(),
-        day: String(raw.day || '未排入').trim() || '未排入',
-        order: Number(raw.order) || (i + 1),
-        time: String(raw.time || '').trim(),
-        duration: String(raw.duration || '').trim(),
-        transport: String(raw.transport || '').trim(),
+        id: String(pick('id', '編號', 'uid') || `cloud_${i}_${normalizeMatchKey(name).slice(0, 10) || Date.now()}`).trim(),
+        name,
+        category: String(pick('category', 'cat', '分類', '類別') || state.categories[0]?.name || '散步拍照').trim(),
+        day: String(pick('day', '天數', '日期') || '未排入').trim() || '未排入',
+        order: Number(raw?.order) || (i + 1),
+        time: String(pick('time', '時間', '出發時間')).trim(),
+        duration: String(pick('duration', '停留', '停留時間')).trim(),
+        transport: String(pick('transport', 'transit', '交通', '交通方式')).trim(),
         lat,
         lng,
-        note: String(raw.note || '').trim(),
-        url: sanitizeHttpUrl(raw.url || raw.mapUrl || ''),
+        note: String(pick('note', 'notes', '備註', '說明')).trim(),
+        url: sanitizeHttpUrl(rawUrl),
         syncStatus: 'synced'
       };
     }
@@ -3825,7 +4088,7 @@
         } else {
           const parsed = mapCsvRowsToPlaces(parseRFC4180CSV(text));
           if (!parsed.length) { showToast('CSV 沒有有效資料列', 'error'); return; }
-          const stats = mergeCloudPlaces(parsed.map(p => ({ ...p, syncStatus: 'local' })));
+          const stats = mergeCloudPlaces(parsed.map(p => ({ ...p, syncStatus: 'local' })), { keepUnmatched: true });
           renderAllUI(); fitAllMarkers(); closeSyncModal();
           showToast(`已合併匯入 CSV（共 ${stats.total} 筆景點）`);
         }
