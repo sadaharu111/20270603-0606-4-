@@ -1920,7 +1920,7 @@
   <script>
     // ===== 在這裡填入你的連結，電腦與手機打開就會自動同步 =====
     const DEFAULT_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1WJ4yUXJ9edLXD0Hbd0EOYbyfYvaQMxXNDFIpb_qfaNI/edit?usp=sharing";     // Google 試算表「檔案→共用→發布到網路」CSV 連結（結尾含 output=csv）
-    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzfQXgP7OaEdMpSGpWdK5X47glD8h5XPvh4p45Fby6hyp10k9ulO-nrMfSCtwy650nDSg/exec";   // Google Apps Script Web App 正式網址（結尾為 /exec）
+    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx7lHXSnl2zHbhMehIeX3d6ynP7cMaTr-VG42chjlbEJPMbu0jCviot5dcOW-f5fuY0nA/exec";   // Google Apps Script Web App 正式網址（結尾為 /exec）
     const DEFAULT_APPS_SCRIPT_TOKEN = ""; // 若 travel.gs 有設 SYNC_TOKEN 請填入，沒設請留空
     // =======================================================
     const DEFAULT_BRAND_LOGO = "./slowpoke.jpg";
@@ -2155,6 +2155,7 @@
             arriveTime: normalizeTimeValue(p.arriveTime || p.arrivalTime || ''),
             time: normalizeTimeValue(p.time || p.departTime || ''),
             duration: p.duration || '',
+            url: sanitizeHttpUrl(p.url || ''),
             syncStatus: p.syncStatus || 'default'
           }));
           return;
@@ -2561,7 +2562,8 @@
         }
         document.getElementById('fLat').value = lat.toFixed(6);
         document.getElementById('fLng').value = lng.toFixed(6);
-        if (res.finalUrl && sanitizeHttpUrl(res.finalUrl)) {
+        // 保留使用者已貼的短網址或店家頁，僅在網址欄為空時才填入伺服器回傳連結
+        if (!rawUrl && res.finalUrl && sanitizeHttpUrl(res.finalUrl) && !/consent\.google\./i.test(res.finalUrl)) {
           urlInput.value = sanitizeHttpUrl(res.finalUrl);
         }
         if (!rawName && res.name) {
@@ -2669,7 +2671,8 @@
       activeCloud.forEach((cloudItem) => {
         const matchedProtected = findMatchingSpot(cloudItem, protectedLocal);
         if (matchedProtected && !usedLocalIds.has(matchedProtected.id)) {
-          merged.push(matchedProtected);
+          const betterUrl = pickBetterMapUrl(matchedProtected.url, cloudItem.url);
+          merged.push(betterUrl !== matchedProtected.url ? { ...matchedProtected, url: betterUrl } : matchedProtected);
           usedLocalIds.add(matchedProtected.id);
           keptLocal++;
           return;
@@ -2689,7 +2692,7 @@
             duration: cloudItem.duration || matchedExisting.duration || '',
             transport: cloudItem.transport || matchedExisting.transport || '',
             note: cloudItem.note || matchedExisting.note || '',
-            url: cloudItem.url || matchedExisting.url || '',
+            url: pickBetterMapUrl(cloudItem.url, matchedExisting.url),
             syncStatus: cloudItem.syncStatus || 'synced'
           });
           return;
@@ -2913,10 +2916,22 @@
     const smartSync = runSmartSync;
 
     function normalizeSpotObject(raw, i = 0) {
-      // 彈性中英文欄位別名解析
+      // 彈性中英文欄位別名解析（忽略大小寫與前後空白）
+      const keyMap = {};
+      if (raw && typeof raw === 'object') {
+        Object.keys(raw).forEach(k => {
+          const norm = String(k).replace(/^\uFEFF/, '').trim().toLowerCase();
+          if (norm && !(norm in keyMap)) keyMap[norm] = k;
+        });
+      }
       const pick = (...keys) => {
         for (const k of keys) {
-          if (raw && raw[k] !== undefined && raw[k] !== null && String(raw[k]).trim() !== '') return raw[k];
+          const exact = raw && raw[k];
+          if (exact !== undefined && exact !== null && String(exact).trim() !== '') return exact;
+          const mappedKey = keyMap[String(k).trim().toLowerCase()];
+          if (mappedKey !== undefined && raw[mappedKey] !== undefined && raw[mappedKey] !== null && String(raw[mappedKey]).trim() !== '') {
+            return raw[mappedKey];
+          }
         }
         return '';
       };
@@ -2925,7 +2940,13 @@
       const lat = latRaw !== '' ? Number(latRaw) : NaN;
       const lng = lngRaw !== '' ? Number(lngRaw) : NaN;
       const name = String(pick('name', 'title', '名稱', '景點', '景點名稱', '地點')).trim();
-      const rawUrl = String(pick('url', 'mapUrl', 'link', '連結', '地圖連結', 'google maps')).trim();
+      const rawUrl = String(pick(
+        'url', 'mapurl', 'map_url', 'maps url', 'mapsurl', 'maps_url',
+        'google maps', 'google maps 連結', 'google map', 'google map 連結',
+        'googlemaps', 'googlemaps連結', 'google地圖', 'google地圖連結',
+        'link', 'maplink', 'map_link', 'maps link',
+        '連結', '網址', '地圖連結', '地圖網址', '地點連結', '景點連結', '地圖', '超連結'
+      )).trim();
       return {
         id: String(pick('id', '編號', 'uid') || `cloud_${i}_${normalizeMatchKey(name).slice(0, 10) || Date.now()}`).trim(),
         name,
@@ -2988,7 +3009,7 @@
 
     function mapCsvRowsToPlaces(rows) {
       if (rows.length < 2) return [];
-      const headers = rows[0].map(h => h.trim().toLowerCase());
+      const headers = rows[0].map(h => h.replace(/^\uFEFF/, '').trim().toLowerCase());
       const findCol = (aliases) => headers.findIndex(h => aliases.includes(h));
 
       const idxId = findCol(['id', '編號']);
@@ -3001,7 +3022,19 @@
       const idxTime = findCol(['time', 'departtime', 'departuretime', 'departure', 'depart', '出發時間', '出發', '時間']);
       const idxDuration = findCol(['duration', '停留', '停留時間']);
       const idxTransport = findCol(['transport', 'transit', '交通', '交通方式']);
-      const idxUrl = findCol(['url', 'link', 'google maps', 'google maps 連結', 'maps url', 'mapurl', '地圖連結']);
+      let idxUrl = findCol([
+        'url', 'mapurl', 'map_url', 'maps url', 'mapsurl', 'maps_url',
+        'google maps', 'google maps 連結', 'google map', 'google map 連結',
+        'googlemaps', 'googlemaps連結', 'google地圖', 'google地圖連結',
+        'link', 'maplink', 'map_link', 'maps link',
+        '連結', '網址', '地圖連結', '地圖網址', '地點連結', '景點連結', '地圖', '超連結'
+      ]);
+      if (idxUrl === -1) {
+        idxUrl = headers.findIndex(h =>
+          /(?:google\s*maps?|maps?\s*(?:url|link)|map_url|地圖連結|地點連結|景點連結|網址|連結|\burl\b|\blink\b)/i.test(h) &&
+          !/(備註|說明|note|comment)/i.test(h)
+        );
+      }
       const idxNote = findCol(['note', 'notes', 'comment', '備註', '附註', '說明']);
 
       const result = [];
@@ -3103,7 +3136,10 @@
           place.lat = Number(res.lat);
           place.lng = Number(res.lng);
         }
-        if (res.finalUrl) place.url = sanitizeHttpUrl(res.finalUrl);
+        // 避免伺服器展開後的純座標連結或 consent 頁蓋掉原本的短網址／店家頁
+        if (res.finalUrl && !/consent\.google\./i.test(res.finalUrl)) {
+          place.url = pickBetterMapUrl(place.url, res.finalUrl);
+        }
         place.syncStatus = 'synced';
         place.syncedRecentlyAt = Date.now();
         saveLocalPlaces();
@@ -3371,9 +3407,36 @@
     function cancelPickCoordMode() { finishPickCoordMode(true); }
 
     function sanitizeHttpUrl(url) {
-      const s = String(url || '').trim();
-      return /^https?:\/\//i.test(s) ? s : '';
+      let s = String(url || '').trim();
+      if (!s) return '';
+      // 若儲存格或輸入內容為 =HYPERLINK("url", "text")，抽出真實網址
+      const hlMatch = s.match(/^=\s*HYPERLINK\s*\(\s*["']([^"']+)["']/i);
+      if (hlMatch) s = hlMatch[1].trim();
+      if (/^(?:javascript|data|vbscript):/i.test(s)) return '';
+      if (/^https?:\/\//i.test(s)) return s;
+      // 自動補齊漏掉 https:// 的常見 Google Maps / 網址
+      if (/^(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/(?:maps|kgs)|maps\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+\/maps)/i.test(s)) {
+        return `https://${s}`;
+      }
+      if (/^www\.[^\s]+/i.test(s)) return `https://${s}`;
+      return '';
     }
+
+    function isCoordOnlyMapsUrl(url) {
+      const s = sanitizeHttpUrl(url);
+      if (!s) return true;
+      if (/query_place_id=|[?&]cid=/i.test(s)) return false;
+      return /^https?:\/\/(?:www\.|maps\.)?google\.[a-z.]+\/(?:maps\/(?:search\/?\?api=1&query=|search\/|place\/)|maps\/?\?(?:q|ll)=|\?(?:q|ll)=)-?\d+(?:\.\d+)?(?:\s*,\s*|%2C|\+)-?\d+(?:\.\d+)?(?:[/?&#]|$)/i.test(s);
+    }
+
+    function pickBetterMapUrl(primaryUrl, secondaryUrl) {
+      const a = sanitizeHttpUrl(primaryUrl);
+      const b = sanitizeHttpUrl(secondaryUrl);
+      if (a && !isCoordOnlyMapsUrl(a)) return a;
+      if (b && !isCoordOnlyMapsUrl(b)) return b;
+      return a || b || '';
+    }
+
     function getMapUrl(p) {
       const safe = sanitizeHttpUrl(p.url);
       if (safe) return safe;
