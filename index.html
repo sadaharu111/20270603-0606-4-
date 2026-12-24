@@ -995,7 +995,7 @@
     .itin-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
     .itin-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 8px;
     }
     .itin-field label {
@@ -1601,18 +1601,25 @@
             </div>
           </div>
 
-          <div class="form-row-3">
+          <div class="form-row">
             <div class="form-group">
               <label class="form-label" for="fDay">安排天數</label>
               <select id="fDay" class="form-select"></select>
             </div>
             <div class="form-group">
-              <label class="form-label" for="fTime">出發／時間</label>
-              <input id="fTime" class="form-input" type="text" placeholder="09:30" />
+              <label class="form-label" for="fDuration">停留時間（選填）</label>
+              <input id="fDuration" class="form-input" type="text" placeholder="例：60 分" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="fArriveTime">抵達時間（選填）</label>
+              <input id="fArriveTime" class="form-input" type="text" placeholder="例：14:30（可留空）" onblur="this.value = normalizeTimeValue(this.value)" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="fDuration">停留時間</label>
-              <input id="fDuration" class="form-input" type="text" placeholder="60 分" />
+              <label class="form-label" for="fTime">出發時間（選填）</label>
+              <input id="fTime" class="form-input" type="text" placeholder="例：15:00（可留空）" onblur="this.value = normalizeTimeValue(this.value)" />
             </div>
           </div>
 
@@ -1855,7 +1862,7 @@
         <div id="syncPanelBackup" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
           <div class="box">
             <div class="form-label"><span>1. 範本與匯出（UTF-8 BOM，Excel / 試算表不亂碼）</span></div>
-            <p style="margin:0;font-size:12px;color:var(--text-sub);">標準欄位：<code>id, name, lat, lng, category, day, time, duration, transport, note, url</code></p>
+            <p style="margin:0;font-size:12px;color:var(--text-sub);">標準欄位：<code>id, name, lat, lng, category, day, arriveTime, time, duration, transport, note, url</code></p>
             <div class="banner-actions">
               <button class="btn btn-seto-solid" onclick="downloadTemplateCSV()">下載完整 CSV 範本</button>
               <button class="btn btn-primary" onclick="exportPendingCSV()">匯出本機新增/修改 CSV</button>
@@ -1912,8 +1919,8 @@
 
   <script>
     // ===== 在這裡填入你的連結，電腦與手機打開就會自動同步 =====
-    const DEFAULT_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1WJ4yUXJ9edLXD0Hbd0EOYbyfYvaQMxXNDFIpb_qfaNI/export?format=csv";     // Google 試算表「檔案→共用→發布到網路」CSV 連結（結尾含 output=csv）
-    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwjXQ84SFdUVMOmyScynxOku_O5xBnOdUhVc90aORBEQQMUZnDhfzKUGSGbdlMM4sHjcQ/exec";   // Google Apps Script Web App 正式網址（結尾為 /exec）
+    const DEFAULT_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1WJ4yUXJ9edLXD0Hbd0EOYbyfYvaQMxXNDFIpb_qfaNI/edit?usp=sharing";     // Google 試算表「檔案→共用→發布到網路」CSV 連結（結尾含 output=csv）
+    const DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzfQXgP7OaEdMpSGpWdK5X47glD8h5XPvh4p45Fby6hyp10k9ulO-nrMfSCtwy650nDSg/exec";   // Google Apps Script Web App 正式網址（結尾為 /exec）
     const DEFAULT_APPS_SCRIPT_TOKEN = ""; // 若 travel.gs 有設 SYNC_TOKEN 請填入，沒設請留空
     // =======================================================
     const DEFAULT_BRAND_LOGO = "./slowpoke.jpg";
@@ -2145,6 +2152,8 @@
         if (Array.isArray(rawPlaces) && rawPlaces.length) {
           state.places = rawPlaces.map(p => ({
             ...p,
+            arriveTime: normalizeTimeValue(p.arriveTime || p.arrivalTime || ''),
+            time: normalizeTimeValue(p.time || p.departTime || ''),
             duration: p.duration || '',
             syncStatus: p.syncStatus || 'default'
           }));
@@ -2336,6 +2345,79 @@
         banner.classList.add('hidden');
         if (state.webAppUrl || state.sheetUrl) updateSyncPill('synced');
       }
+    }
+
+    // ==================== TIME NORMALIZATION HELPERS ====================
+    function normalizeTimeValue(val) {
+      if (val === null || val === undefined) return '';
+      const s = String(val).trim();
+      if (!s) return '';
+
+      // 1. 修復 Google Sheets / Apps Script 轉出的 1899-12-30 UTC ISO 字串（相容 .000Z 與 :000Z）
+      const isoMatch = s.match(/^1899-12-\d{2}T(\d{2}):(\d{2})(?::\d{2})?(?:[.:]\d+)?(Z|[+-]\d{2}:?\d{2})?$/i);
+      if (isoMatch) {
+        let h = parseInt(isoMatch[1], 10);
+        const m = isoMatch[2];
+        const tz = isoMatch[3] || '';
+        // 試算表時區為台灣 UTC+8，固定還原 +8 避免在日本 (UTC+9) 開啟時整份時間偏移 1 小時
+        if (/^Z$/i.test(tz)) h = (h + 8) % 24;
+        return `${String(h).padStart(2, '0')}:${m}`;
+      }
+
+      // 2. 其他完整 ISO 日期時間字串（例如 2027-06-03T07:00:00.000Z）
+      const fullIso = s.match(/^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2})(?::\d{2})?(?:[.:]\d+)?Z$/i);
+      if (fullIso) {
+        return `${String((parseInt(fullIso[1], 10) + 8) % 24).padStart(2, '0')}:${fullIso[2]}`;
+      }
+
+      // 3. 1899/12/30 15:00:00 類型字串
+      const slashDateTime = s.match(/^1899[-/]12[-/]\d{2}\s+(\d{1,2}):(\d{1,2})(?::\d{2})?$/);
+      if (slashDateTime) {
+        return `${String(parseInt(slashDateTime[1], 10)).padStart(2, '0')}:${String(parseInt(slashDateTime[2], 10)).padStart(2, '0')}`;
+      }
+
+      // 4. Google Sheets「上午 9:30 / 下午 3:00:00」格式
+      const ampm = s.match(/^(上午|下午)\s*(\d{1,2}):(\d{1,2})(?::\d{2})?$/);
+      if (ampm) {
+        let h = parseInt(ampm[2], 10);
+        const m = parseInt(ampm[3], 10);
+        if (ampm[1] === '下午' && h < 12) h += 12;
+        if (ampm[1] === '上午' && h === 12) h = 0;
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        }
+      }
+
+      // 5. HH:mm:ss 或 H:m（例如 15:00:00 -> 15:00、9:5 -> 09:05）
+      const hms = s.match(/^(\d{1,2}):(\d{1,2})(?::\d{2})?$/);
+      if (hms) {
+        const h = parseInt(hms[1], 10);
+        const m = parseInt(hms[2], 10);
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        }
+      }
+
+      // 6. 3~4 碼純數字快打（例如 1500 -> 15:00、930 -> 09:30）
+      const compact = s.match(/^(\d{1,2})(\d{2})$/);
+      if (compact) {
+        const h = parseInt(compact[1], 10);
+        const m = parseInt(compact[2], 10);
+        if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+          return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        }
+      }
+
+      return s;
+    }
+
+    function formatTimeRange(p, sep = ' → ') {
+      const arr = normalizeTimeValue(p?.arriveTime || '');
+      const dep = normalizeTimeValue(p?.time || '');
+      if (arr && dep) return `抵達 ${arr}${sep}出發 ${dep}`;
+      if (arr) return `抵達 ${arr}`;
+      if (dep) return `出發 ${dep}`;
+      return '';
     }
 
     // ==================== PLAN A: SMART COORD PARSING ====================
@@ -2602,7 +2684,8 @@
             id: cloudItem.id || matchedExisting.id,
             lat: isValidCoord(cloudItem.lat, cloudItem.lng) ? cloudItem.lat : matchedExisting.lat,
             lng: isValidCoord(cloudItem.lat, cloudItem.lng) ? cloudItem.lng : matchedExisting.lng,
-            time: cloudItem.time || matchedExisting.time || '',
+            arriveTime: normalizeTimeValue(cloudItem.arriveTime || matchedExisting.arriveTime || ''),
+            time: normalizeTimeValue(cloudItem.time || matchedExisting.time || ''),
             duration: cloudItem.duration || matchedExisting.duration || '',
             transport: cloudItem.transport || matchedExisting.transport || '',
             note: cloudItem.note || matchedExisting.note || '',
@@ -2849,7 +2932,8 @@
         category: String(pick('category', 'cat', '分類', '類別') || state.categories[0]?.name || '散步拍照').trim(),
         day: String(pick('day', '天數', '日期') || '未排入').trim() || '未排入',
         order: Number(raw?.order) || (i + 1),
-        time: String(pick('time', '時間', '出發時間')).trim(),
+        arriveTime: normalizeTimeValue(pick('arriveTime', 'arrivalTime', 'arrival', 'arrive', '抵達時間', '抵達', '到達時間', '到達')),
+        time: normalizeTimeValue(pick('time', 'departTime', 'departureTime', 'departure', 'depart', '出發時間', '出發', '時間')),
         duration: String(pick('duration', '停留', '停留時間')).trim(),
         transport: String(pick('transport', 'transit', '交通', '交通方式')).trim(),
         lat,
@@ -2913,7 +2997,8 @@
       const idxLng = findCol(['lng', 'lon', 'long', 'longitude', '經度']);
       const idxCat = findCol(['category', 'cat', '分類', '類別', '標籤', 'tags']);
       const idxDay = findCol(['day', '天數', '日期']);
-      const idxTime = findCol(['time', '時間', '出發時間']);
+      const idxArriveTime = findCol(['arrivetime', 'arrivaltime', 'arrival', 'arrive', '抵達時間', '抵達', '到達時間', '到達']);
+      const idxTime = findCol(['time', 'departtime', 'departuretime', 'departure', 'depart', '出發時間', '出發', '時間']);
       const idxDuration = findCol(['duration', '停留', '停留時間']);
       const idxTransport = findCol(['transport', 'transit', '交通', '交通方式']);
       const idxUrl = findCol(['url', 'link', 'google maps', 'google maps 連結', 'maps url', 'mapurl', '地圖連結']);
@@ -2937,7 +3022,8 @@
           category: (idxCat >= 0 && r[idxCat]?.trim()) ? r[idxCat].trim() : (state.categories[0]?.name || '散步拍照'),
           day: (idxDay >= 0 && r[idxDay]?.trim()) ? r[idxDay].trim() : '未排入',
           order: i,
-          time: idxTime >= 0 ? (r[idxTime] || '').trim() : '',
+          arriveTime: idxArriveTime >= 0 ? normalizeTimeValue(r[idxArriveTime]) : '',
+          time: idxTime >= 0 ? normalizeTimeValue(r[idxTime]) : '',
           duration: idxDuration >= 0 ? (r[idxDuration] || '').trim() : '',
           transport: idxTransport >= 0 ? (r[idxTransport] || '').trim() : '',
           lat,
@@ -3002,7 +3088,8 @@
             lng: isValidCoord(place.lat, place.lng) ? place.lng : '',
             category: place.category,
             day: place.day,
-            time: place.time || '',
+            arriveTime: normalizeTimeValue(place.arriveTime || ''),
+            time: normalizeTimeValue(place.time || ''),
             duration: place.duration || '',
             transport: place.transport || '',
             note: place.note || '',
@@ -3319,11 +3406,13 @@
       getFilteredPlaces().forEach(p => {
         if (!isValidCoord(p.lat, p.lng)) return;
         const meta = getCategoryMeta(p.category);
+        const timeText = formatTimeRange(p, '・');
         const popupHtml = `
           <div style="min-width:210px;display:flex;flex-direction:column;gap:8px;">
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
               <span class="badge" style="background:${hexToRgba(meta.color, 0.16)};color:${meta.color};">${renderCategoryIconHtml(meta, 14)} ${escapeHtml(p.category)}</span>
               <span class="badge ${p.day === '未排入' ? 'badge-unassigned' : 'badge-day'}">${escapeHtml(p.day)}</span>
+              ${timeText ? `<span class="badge badge-default">🕒 ${escapeHtml(timeText)}</span>` : ''}
               ${getSyncBadgeHtml(p.syncStatus)}
             </div>
             <div style="font-size:14px;font-weight:700;color:#1e293b;">${escapeHtml(p.name)}</div>
@@ -3459,12 +3548,14 @@
         const meta = getCategoryMeta(p.category);
         const missingCoord = !isValidCoord(p.lat, p.lng);
         const isPending = ['local', 'modified', 'pending'].includes(p.syncStatus);
+        const timeText = formatTimeRange(p, '・');
         return `
           <article class="place-card" onclick="focusPlaceOnMap('${escapeHtml(p.id)}')">
             <div class="card-top">
               <div class="badges">
                 <span class="badge" style="background:${hexToRgba(meta.color, 0.16)};color:${meta.color};">${renderCategoryIconHtml(meta, 14)} ${escapeHtml(p.category)}</span>
                 <span class="badge ${p.day === '未排入' ? 'badge-unassigned' : 'badge-day'}">${escapeHtml(p.day)}</span>
+                ${timeText ? `<span class="badge badge-default">🕒 ${escapeHtml(timeText)}</span>` : ''}
                 ${getSyncBadgeHtml(p.syncStatus)}
                 ${missingCoord ? '<span class="badge badge-warn">缺座標</span>' : ''}
               </div>
@@ -3586,7 +3677,8 @@
         document.getElementById('fName').value = p.name;
         renderFormCategoryChips(p.category);
         document.getElementById('fDay').value = p.day || '未排入';
-        document.getElementById('fTime').value = p.time || '';
+        document.getElementById('fArriveTime').value = normalizeTimeValue(p.arriveTime || '');
+        document.getElementById('fTime').value = normalizeTimeValue(p.time || '');
         document.getElementById('fDuration').value = p.duration || '';
         document.getElementById('fTransit').value = p.transport || '';
         document.getElementById('fMapUrl').value = p.url || '';
@@ -3637,7 +3729,8 @@
         name: document.getElementById('fName').value.trim(),
         category: chosenCategory,
         day: document.getElementById('fDay').value,
-        time: document.getElementById('fTime').value.trim(),
+        arriveTime: normalizeTimeValue(document.getElementById('fArriveTime').value),
+        time: normalizeTimeValue(document.getElementById('fTime').value),
         duration: document.getElementById('fDuration').value.trim(),
         transport: document.getElementById('fTransit').value.trim(),
         url: sanitizeHttpUrl(rawUrl),
@@ -3909,9 +4002,10 @@
                   </div>
                 </div>
                 <div class="itin-grid">
-                  <div class="itin-field"><label>出發時間</label><input type="text" value="${escapeHtml(p.time || '')}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','time',this.value)" placeholder="09:00" /></div>
-                  <div class="itin-field"><label>停留時間</label><input type="text" value="${escapeHtml(p.duration || '')}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','duration',this.value)" placeholder="60 分" /></div>
-                  <div class="itin-field"><label>交通方式</label><input type="text" value="${escapeHtml(p.transport || '')}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','transport',this.value)" placeholder="琴電 / 步行" /></div>
+                  <div class="itin-field"><label>抵達時間（選填）</label><input type="text" value="${escapeHtml(normalizeTimeValue(p.arriveTime || ''))}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','arriveTime',this.value,this)" placeholder="選填 14:30" /></div>
+                  <div class="itin-field"><label>出發時間（選填）</label><input type="text" value="${escapeHtml(normalizeTimeValue(p.time || ''))}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','time',this.value,this)" placeholder="選填 15:00" /></div>
+                  <div class="itin-field"><label>停留時間（選填）</label><input type="text" value="${escapeHtml(p.duration || '')}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','duration',this.value,this)" placeholder="選填 60 分" /></div>
+                  <div class="itin-field"><label>交通方式（選填）</label><input type="text" value="${escapeHtml(p.transport || '')}" onchange="inlineUpdatePlace('${escapeHtml(p.id)}','transport',this.value,this)" placeholder="琴電 / 步行" /></div>
                 </div>
                 ${p.note ? `<div style="font-size:11px;color:#475569;background:rgba(255,240,245,0.6);padding:6px 9px;border-radius:8px;line-height:1.45;">${escapeHtml(p.note)}</div>` : ''}
               </div>
@@ -3937,10 +4031,12 @@
     }
 
     function selectItineraryDay(dayId) { state.activeDay = dayId; renderItineraryView(); }
-    function inlineUpdatePlace(id, field, val) {
+    function inlineUpdatePlace(id, field, val, inputEl = null) {
       const p = state.places.find(x => x.id === id);
       if (!p) return;
-      p[field] = val.trim();
+      const cleaned = (field === 'time' || field === 'arriveTime') ? normalizeTimeValue(val) : String(val ?? '').trim();
+      p[field] = cleaned;
+      if (inputEl && inputEl.value !== cleaned) inputEl.value = cleaned;
       if (p.syncStatus === 'synced') p.syncStatus = 'modified';
       saveLocalPlaces();
       updatePendingBanner();
@@ -3991,7 +4087,7 @@
           iconSize: [30, 30], iconAnchor: [15, 15]
         });
         L.marker([p.lat, p.lng], { icon })
-          .bindPopup(`<div style="font-size:12px;"><strong>${idx + 1}. ${escapeHtml(p.name)}</strong><br/><span style="color:#64748b;">${escapeHtml(p.time || '')} ${escapeHtml(p.transport || '')}</span></div>`)
+          .bindPopup(`<div style="font-size:12px;"><strong>${idx + 1}. ${escapeHtml(p.name)}</strong><br/><span style="color:#64748b;">${escapeHtml(formatTimeRange(p, '・'))}${formatTimeRange(p) && p.transport ? '｜' : ''}${escapeHtml(p.transport || '')}</span></div>`)
           .addTo(itineraryLayerGroup);
       });
       if (coords.length > 1) L.polyline(coords, { color: '#2B7A78', weight: 3.5, opacity: 0.85, dashArray: '7, 7' }).addTo(itineraryLayerGroup);
@@ -4011,7 +4107,8 @@
       if (!list.length) { showToast('這天沒有景點可複製', 'warn'); return; }
       const lines = [`【高松呆呆獸小旅行｜${d.label}${d.date ? ' ' + d.date : ''}】`];
       list.forEach((p, i) => {
-        lines.push(`${i + 1}. ${p.time ? p.time + ' ' : ''}${p.name}${p.duration ? `（停留 ${p.duration}）` : ''}${p.transport ? `｜${p.transport}` : ''}`);
+        const timeStr = formatTimeRange(p, '・');
+        lines.push(`${i + 1}. ${timeStr ? `[${timeStr}] ` : ''}${p.name}${p.duration ? `（停留 ${p.duration}）` : ''}${p.transport ? `｜${p.transport}` : ''}`);
         if (p.note) lines.push(`   ${p.note}`);
       });
       copyText(lines.join('\n'), `已複製 ${d.label} 文字行程！`);
@@ -4019,7 +4116,7 @@
 
     // ==================== EXPORT / IMPORT / RESET ====================
     function placesToCSV(list, sep = ',') {
-      const header = ['id', 'name', 'lat', 'lng', 'category', 'day', 'time', 'duration', 'transport', 'note', 'url'];
+      const header = ['id', 'name', 'lat', 'lng', 'category', 'day', 'arriveTime', 'time', 'duration', 'transport', 'note', 'url'];
       const esc = (v) => {
         const s = String(v ?? '');
         return (s.includes('"') || s.includes(sep) || s.includes('\n')) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -4028,7 +4125,7 @@
       list.forEach(p => {
         lines.push([
           p.id, p.name, isValidCoord(p.lat, p.lng) ? p.lat : '', isValidCoord(p.lat, p.lng) ? p.lng : '',
-          p.category, p.day, p.time || '', p.duration || '', p.transport || '', p.note || '', p.url || ''
+          p.category, p.day, normalizeTimeValue(p.arriveTime || ''), normalizeTimeValue(p.time || ''), p.duration || '', p.transport || '', p.note || '', p.url || ''
         ].map(esc).join(sep));
       });
       return lines.join('\n');
